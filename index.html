@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0">
+<title>Citeria</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#8b3a0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Citeria">
+<script src="https://unpkg.com/tesseract.js@5/dist/tesseract.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,700;1,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --ink:    #1a1108;
+  --paper:  #f5f0e8;
+  --aged:   #e8e0cc;
+  --accent: #8b3a0f;
+  --muted:  #7a6e5f;
+  --card:   #faf7f2;
+}
+* { box-sizing: border-box; }
+body { font-family:'Inter',sans-serif; background:var(--paper); color:var(--ink); min-height:100svh; overflow-x:hidden; }
+
+/* All panels hidden by default via JS — use display:none / display:block explicitly */
+.panel { display:none; }
+.panel.active { display:block; }
+
+.tab-btn { padding-bottom:.5rem; font-size:.875rem; font-weight:500; border-bottom:2px solid transparent; color:var(--muted); transition:all .2s; cursor:pointer; background:none; border-top:none; border-left:none; border-right:none; }
+.tab-btn.active { color:var(--accent); border-bottom-color:var(--accent); }
+
+.quote-card { background:var(--card); border:1px solid var(--aged); border-left:4px solid var(--accent); border-radius:.75rem; padding:1rem; }
+.badge { display:inline-block; background:var(--aged); color:var(--muted); font-size:.7rem; padding:.15rem .5rem; border-radius:999px; font-weight:600; }
+.field { background:white; border:1px solid var(--aged); border-radius:.5rem; padding:.5rem .75rem; width:100%; font-family:'Inter',sans-serif; font-size:.875rem; color:var(--ink); outline:none; }
+.field:focus { border-color:var(--accent); }
+textarea.field { resize:vertical; min-height:90px; }
+
+.cam-fab { position:fixed; bottom:1.5rem; left:50%; transform:translateX(-50%); z-index:20; background:var(--accent); color:var(--paper); border-radius:50%; width:72px; height:72px; font-size:1.8rem; border:none; cursor:pointer; box-shadow:0 4px 20px rgba(139,58,15,.4); display:flex; align-items:center; justify-content:center; }
+.cam-fab:active { transform:translateX(-50%) scale(.93); }
+
+/* Overlay: full screen, shown/hidden via style.display */
+#ocr-overlay {
+  position:fixed; inset:0; z-index:50;
+  background:rgba(26,17,8,.96);
+  display:none;
+  flex-direction:column;
+  align-items:center;
+  overflow-y:auto;
+  padding:1rem;
+}
+
+#prep-canvas-wrap {
+  width:100%; max-width:480px;
+  border:2px solid var(--accent); border-radius:.75rem;
+  background:#0a0604; position:relative; overflow:hidden; line-height:0;
+  touch-action:none;
+}
+#prep-canvas { display:block; width:100%; height:auto; cursor:crosshair; user-select:none; -webkit-user-select:none; }
+#crop-box { position:absolute; border:2px solid #fff; box-shadow:0 0 0 9999px rgba(0,0,0,.5); display:none; pointer-events:none; border-radius:2px; }
+
+.prep-btn { background:rgba(255,255,255,.12); color:#e8d8b8; border:1px solid rgba(255,255,255,.2); border-radius:.5rem; padding:.4rem .9rem; font-size:.85rem; cursor:pointer; }
+.prep-btn:active { background:rgba(255,255,255,.25); }
+
+.overlay-btn { display:block; width:100%; max-width:480px; padding:.75rem; border-radius:.75rem; font-weight:700; font-size:.9rem; border:none; cursor:pointer; text-align:center; }
+.overlay-btn-primary { background:var(--accent); color:var(--paper); }
+.overlay-btn-secondary { background:rgba(255,255,255,.1); color:rgba(232,216,184,.8); }
+
+.modal-bg { position:fixed; inset:0; z-index:40; background:rgba(26,17,8,.6); display:none; align-items:flex-end; justify-content:center; }
+.modal-bg.open { display:flex; }
+.modal-sheet { background:var(--card); border-radius:1.25rem 1.25rem 0 0; padding:1.5rem; width:100%; max-width:560px; max-height:90svh; overflow-y:auto; }
+
+#toast { position:fixed; bottom:5rem; left:50%; transform:translateX(-50%); background:var(--ink); color:var(--paper); padding:.5rem 1.25rem; border-radius:999px; font-size:.85rem; z-index:100; opacity:0; transition:opacity .3s; pointer-events:none; white-space:nowrap; }
+#toast.show { opacity:1; }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header style="background:var(--card);border-bottom:1px solid var(--aged);" class="sticky top-0 z-30 px-4 pt-4 pb-0">
+  <div style="max-width:36rem;margin:0 auto;">
+    <div class="flex items-center justify-between mb-3">
+      <h1 style="font-family:'Playfair Display',serif;color:var(--accent);font-size:1.5rem;font-weight:700;">Citeria</h1>
+    </div>
+    <div class="flex gap-6">
+      <button class="tab-btn active" data-tab="library">Bibliotek</button>
+      <button class="tab-btn" data-tab="search">Sök</button>
+      <button class="tab-btn" data-tab="manage">Hantera</button>
+    </div>
+  </div>
+</header>
+
+<!-- TAB: BIBLIOTEK -->
+<main id="tab-library" class="panel active" style="max-width:36rem;margin:0 auto;padding:1rem 1rem 8rem;">
+  <div id="filter-row" class="flex gap-2 mb-4 overflow-x-auto pb-1"></div>
+  <div id="quote-list" class="flex flex-col gap-3"></div>
+  <div id="empty-state" style="display:none;text-align:center;padding:4rem 0;">
+    <p style="font-family:'Playfair Display',serif;font-style:italic;color:var(--muted);font-size:1.5rem;margin-bottom:.5rem;">"Ännu inga citat"</p>
+    <p style="color:var(--muted);font-size:.875rem;">Tryck på 📷 för att börja.</p>
+  </div>
+</main>
+
+<!-- TAB: SÖK -->
+<main id="tab-search" class="panel" style="max-width:36rem;margin:0 auto;padding:1rem 1rem 8rem;">
+  <input type="text" id="search-input" class="field mb-4" placeholder="Sök i citat, författare, bok...">
+  <div id="search-results" class="flex flex-col gap-3"></div>
+</main>
+
+<!-- TAB: HANTERA -->
+<main id="tab-manage" class="panel" style="max-width:36rem;margin:0 auto;padding:1rem 1rem 8rem;">
+  <h2 style="font-family:'Playfair Display',serif;color:var(--accent);font-size:1.25rem;font-weight:700;margin-bottom:1rem;">Hantera</h2>
+
+  <div style="background:var(--card);border:1px solid var(--aged);border-radius:.75rem;padding:1rem;margin-bottom:.75rem;">
+    <h3 style="font-weight:600;margin-bottom:.25rem;">Exportera citat</h3>
+    <p style="color:var(--muted);font-size:.875rem;margin-bottom:.75rem;">Laddar ner alla citat som JSON-fil.</p>
+    <button onclick="doExport()" style="background:var(--accent);color:var(--paper);border:none;border-radius:.5rem;padding:.6rem 1rem;font-weight:700;font-size:.875rem;cursor:pointer;width:100%;">⬇ Ladda ner JSON</button>
+  </div>
+
+  <div style="background:var(--card);border:1px solid var(--aged);border-radius:.75rem;padding:1rem;margin-bottom:.75rem;">
+    <h3 style="font-weight:600;margin-bottom:.25rem;">Importera JSON</h3>
+    <p style="color:var(--muted);font-size:.875rem;margin-bottom:.75rem;">Samma format som export. Dubbletter ignoreras.</p>
+    <button onclick="document.getElementById('import-json').click()" style="background:var(--accent);color:var(--paper);border:none;border-radius:.5rem;padding:.6rem 1rem;font-weight:700;font-size:.875rem;cursor:pointer;width:100%;">⬆ Välj JSON-fil</button>
+    <input type="file" id="import-json" style="display:none;" accept=".json">
+  </div>
+
+  <div style="background:var(--card);border:1px solid var(--aged);border-radius:.75rem;padding:1rem;margin-bottom:.75rem;">
+    <h3 style="font-weight:600;margin-bottom:.25rem;">Importera CSV</h3>
+    <p style="color:var(--muted);font-size:.875rem;margin-bottom:.5rem;">Kolumner: <code style="background:var(--aged);padding:.1rem .3rem;border-radius:.25rem;font-size:.75rem;">text, author, book, genre, chapter, medium</code></p>
+    <button onclick="document.getElementById('import-csv').click()" style="background:var(--accent);color:var(--paper);border:none;border-radius:.5rem;padding:.6rem 1rem;font-weight:700;font-size:.875rem;cursor:pointer;width:100%;">⬆ Välj CSV-fil</button>
+    <input type="file" id="import-csv" style="display:none;" accept=".csv">
+  </div>
+
+  <div style="background:var(--card);border:1px solid var(--aged);border-radius:.75rem;padding:1rem;">
+    <h3 style="font-weight:600;margin-bottom:.5rem;">Statistik</h3>
+    <div id="stats-box" style="color:var(--muted);font-size:.875rem;line-height:1.8;"></div>
+  </div>
+</main>
+
+<!-- FAB -->
+<button class="cam-fab" onclick="openOverlay()">📷</button>
+
+<!-- OCR OVERLAY -->
+<div id="ocr-overlay">
+  <div style="width:100%;max-width:480px;display:flex;flex-direction:column;gap:.75rem;">
+
+    <!-- Topprad -->
+    <div class="flex items-center justify-between">
+      <span style="font-family:'Playfair Display',serif;color:var(--paper);font-size:1.1rem;font-weight:600;">Nytt citat</span>
+      <button onclick="closeOverlay()" style="color:#a0927e;font-size:1.5rem;background:none;border:none;cursor:pointer;line-height:1;">✕</button>
+    </div>
+
+    <!-- Steg 1: Välj bild -->
+    <div id="step-pick" style="display:flex;flex-direction:column;gap:.5rem;">
+      <button onclick="triggerCamera()" class="overlay-btn overlay-btn-primary">📷 Kamera</button>
+      <button onclick="triggerFile()" class="overlay-btn overlay-btn-secondary">🖼 Välj fil från bibliotek</button>
+      <button onclick="goToForm()" class="overlay-btn overlay-btn-secondary">✏️ Skriv in manuellt</button>
+    </div>
+
+    <!-- Steg 2: Bildförberedelse -->
+    <div id="step-prep" style="display:none;flex-direction:column;gap:.75rem;">
+      <div id="prep-canvas-wrap">
+        <canvas id="prep-canvas"></canvas>
+        <div id="crop-box"></div>
+      </div>
+      <p id="crop-hint" style="font-size:.75rem;color:rgba(232,216,184,.6);text-align:center;">Dra på bilden för att markera texten</p>
+      <div style="display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap;">
+        <button class="prep-btn" onclick="rotateImg(-90)">↺ 90°</button>
+        <button class="prep-btn" onclick="rotateImg(90)">↻ 90°</button>
+        <button class="prep-btn" onclick="clearCrop()">✕ Rensa</button>
+      </div>
+      <button onclick="runOcr()" class="overlay-btn overlay-btn-primary">Läs text →</button>
+      <button onclick="closeOverlay()" class="overlay-btn overlay-btn-secondary">Avbryt</button>
+    </div>
+
+    <!-- Steg 3: OCR progress -->
+    <div id="step-ocr" style="display:none;flex-direction:column;gap:.5rem;">
+      <p id="ocr-status" style="color:rgba(232,216,184,.8);font-size:.875rem;">Läser text...</p>
+      <div style="background:rgba(255,255,255,.1);border-radius:2px;height:4px;">
+        <div id="ocr-bar" style="height:4px;background:var(--accent);border-radius:2px;width:0%;transition:width .3s;"></div>
+      </div>
+      <button onclick="closeOverlay()" class="overlay-btn overlay-btn-secondary" style="margin-top:.5rem;">Avbryt</button>
+    </div>
+
+    <!-- Steg 4: Råtext -->
+    <div id="step-raw" style="display:none;flex-direction:column;gap:.5rem;">
+      <label style="color:rgba(232,216,184,.6);font-size:.75rem;font-weight:600;">MARKERA DET DU VILL SPARA (eller använd hela texten)</label>
+      <div id="ocr-raw" style="background:#1e1408;color:#e8d8b8;padding:.75rem;border-radius:.5rem;min-height:100px;white-space:pre-wrap;line-height:1.7;font-size:.875rem;user-select:text;-webkit-user-select:text;cursor:text;"></div>
+      <button onclick="useSelection()" class="overlay-btn overlay-btn-primary">Använd markerad text →</button>
+      <button onclick="closeOverlay()" class="overlay-btn overlay-btn-secondary">Avbryt</button>
+    </div>
+
+    <!-- Steg 5: Formulär -->
+    <div id="step-form" style="display:none;flex-direction:column;gap:.5rem;">
+      <label style="color:rgba(232,216,184,.6);font-size:.75rem;font-weight:600;">CITAT</label>
+      <textarea id="q-text" style="background:#1e1408;color:#e8d8b8;border:1px solid rgba(255,255,255,.15);border-radius:.5rem;padding:.75rem;width:100%;resize:vertical;min-height:90px;font-size:.875rem;outline:none;" placeholder="Citattexten..."></textarea>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:.5rem;">
+        <div>
+          <label style="color:rgba(232,216,184,.5);font-size:.75rem;">Författare</label>
+          <input id="q-author" type="text" style="background:#1e1408;color:#e8d8b8;border:1px solid rgba(255,255,255,.15);border-radius:.5rem;padding:.5rem;width:100%;font-size:.875rem;outline:none;margin-top:.25rem;" placeholder="Namn">
+        </div>
+        <div>
+          <label style="color:rgba(232,216,184,.5);font-size:.75rem;">Bok / titel</label>
+          <input id="q-book" type="text" style="background:#1e1408;color:#e8d8b8;border:1px solid rgba(255,255,255,.15);border-radius:.5rem;padding:.5rem;width:100%;font-size:.875rem;outline:none;margin-top:.25rem;" placeholder="Titel">
+        </div>
+        <div>
+          <label style="color:rgba(232,216,184,.5);font-size:.75rem;">Genre</label>
+          <input id="q-genre" type="text" style="background:#1e1408;color:#e8d8b8;border:1px solid rgba(255,255,255,.15);border-radius:.5rem;padding:.5rem;width:100%;font-size:.875rem;outline:none;margin-top:.25rem;" placeholder="t.ex. Roman">
+        </div>
+        <div>
+          <label style="color:rgba(232,216,184,.5);font-size:.75rem;">Kapitel / sida</label>
+          <input id="q-chapter" type="text" style="background:#1e1408;color:#e8d8b8;border:1px solid rgba(255,255,255,.15);border-radius:.5rem;padding:.5rem;width:100%;font-size:.875rem;outline:none;margin-top:.25rem;" placeholder="Kap. 3">
+        </div>
+      </div>
+
+      <div>
+        <label style="color:rgba(232,216,184,.5);font-size:.75rem;">Medium</label>
+        <div style="display:flex;gap:.5rem;margin-top:.25rem;">
+          <select id="q-medium" style="background:#1e1408;color:#e8d8b8;border:1px solid rgba(255,255,255,.15);border-radius:.5rem;padding:.5rem;flex:1;font-size:.875rem;outline:none;"></select>
+          <button onclick="addMedium()" style="background:rgba(255,255,255,.1);color:#e8d8b8;border:1px solid rgba(255,255,255,.2);border-radius:.5rem;padding:.5rem .75rem;cursor:pointer;font-size:1rem;">+</button>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:.5rem;margin-top:.25rem;">
+        <button onclick="closeOverlay()" class="overlay-btn overlay-btn-secondary" style="flex:1;">Avbryt</button>
+        <button onclick="saveQuote()" class="overlay-btn overlay-btn-primary" style="flex:1;">Spara citat</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Edit modal -->
+<div id="edit-modal" class="modal-bg">
+  <div class="modal-sheet">
+    <div style="width:40px;height:4px;background:var(--aged);border-radius:2px;margin:0 auto .75rem;"></div>
+    <h2 style="font-family:'Playfair Display',serif;color:var(--accent);font-size:1.1rem;font-weight:700;margin-bottom:1rem;">Redigera citat</h2>
+    <label style="font-size:.75rem;color:var(--muted);">CITAT</label>
+    <textarea id="edit-text" class="field mt-1 mb-3"></textarea>
+    <div class="grid grid-cols-2 gap-2 mb-2">
+      <div><label style="font-size:.75rem;color:var(--muted);">Författare</label><input id="edit-author" class="field mt-1"></div>
+      <div><label style="font-size:.75rem;color:var(--muted);">Bok / titel</label><input id="edit-book" class="field mt-1"></div>
+      <div><label style="font-size:.75rem;color:var(--muted);">Genre</label><input id="edit-genre" class="field mt-1"></div>
+      <div><label style="font-size:.75rem;color:var(--muted);">Kapitel / sida</label><input id="edit-chapter" class="field mt-1"></div>
+    </div>
+    <div class="mb-4"><label style="font-size:.75rem;color:var(--muted);">Medium</label><select id="edit-medium" class="field mt-1"></select></div>
+    <div class="flex gap-2">
+      <button onclick="closeEdit()" class="flex-1 py-2 rounded-lg text-sm field" style="cursor:pointer;">Avbryt</button>
+      <button onclick="saveEdit()" class="flex-1 py-2 rounded-lg text-sm font-bold" style="background:var(--accent);color:var(--paper);border:none;cursor:pointer;">Spara</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<input type="file" id="img-input" style="display:none;" accept="image/*">
+
+<script>
+// ══ DATA ════════════════════════════════════════════
+let quotes  = JSON.parse(localStorage.getItem('citeriaQuotes'))  || [];
+let mediums = JSON.parse(localStorage.getItem('citeriaMediums')) || ['Bok','Tidning','Flygblad','E-bok','Tidskrift','Annat'];
+let editingId = null;
+let activeFilter = 'all';
+
+function save() {
+  localStorage.setItem('citeriaQuotes',  JSON.stringify(quotes));
+  localStorage.setItem('citeriaMediums', JSON.stringify(mediums));
+}
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
+
+// ══ TABS ════════════════════════════════════════════
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.panel').forEach(p => {
+      p.classList.toggle('active', p.id === 'tab-' + tab);
+    });
+    if (tab === 'search') document.getElementById('search-input').focus();
+    if (tab === 'manage') renderStats();
+  });
+});
+
+function renderStats() {
+  const a = new Set(quotes.map(q=>q.author).filter(Boolean)).size;
+  const b = new Set(quotes.map(q=>q.book).filter(Boolean)).size;
+  const m = new Set(quotes.map(q=>q.medium).filter(Boolean)).size;
+  document.getElementById('stats-box').innerHTML =
+    `<p>📚 ${quotes.length} citat</p><p>✍ ${a} unika författare</p><p>📖 ${b} unika titlar</p><p>🗂 ${m} mediumtyper</p>`;
+}
+
+// ══ RENDER ══════════════════════════════════════════
+function quoteCardHTML(q) {
+  return `<div class="quote-card">
+    <p style="font-family:'Playfair Display',serif;font-style:italic;font-size:1rem;line-height:1.6;margin-bottom:.75rem;">"${q.text}"</p>
+    <div style="display:flex;flex-wrap:wrap;gap:.25rem;margin-bottom:.75rem;">
+      ${q.author  ? `<span class="badge">✍ ${q.author}</span>` : ''}
+      ${q.book    ? `<span class="badge">📖 ${q.book}</span>` : ''}
+      ${q.genre   ? `<span class="badge">${q.genre}</span>` : ''}
+      ${q.chapter ? `<span class="badge">${q.chapter}</span>` : ''}
+      ${q.medium  ? `<span class="badge">${q.medium}</span>` : ''}
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span style="font-size:.75rem;color:var(--muted);">${q.date||''}</span>
+      <div style="display:flex;gap:.75rem;">
+        <button onclick="copyQuote('${q.id}')" style="font-size:.75rem;color:var(--muted);background:none;border:none;cursor:pointer;">Kopiera</button>
+        <button onclick="openEdit('${q.id}')" style="font-size:.75rem;color:var(--accent);background:none;border:none;cursor:pointer;">Redigera</button>
+        <button onclick="deleteQuote('${q.id}')" style="font-size:.75rem;color:#c0392b;background:none;border:none;cursor:pointer;">Ta bort</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderLibrary() {
+  const filtered = activeFilter === 'all' ? quotes
+    : quotes.filter(q => q.medium===activeFilter||q.genre===activeFilter||q.author===activeFilter);
+  document.getElementById('quote-list').innerHTML = filtered.map(quoteCardHTML).join('');
+  document.getElementById('empty-state').style.display = filtered.length ? 'none' : 'block';
+  renderChips();
+}
+
+function renderChips() {
+  const vals = [...new Set([
+    ...quotes.map(q=>q.author), ...quotes.map(q=>q.genre), ...quotes.map(q=>q.medium)
+  ].filter(Boolean))];
+  const row = document.getElementById('filter-row');
+  const chip = (v,f) => `<button onclick="setFilter('${v}')" style="display:inline-block;background:${f===activeFilter?'var(--accent)':'var(--aged)'};color:${f===activeFilter?'var(--paper)':'var(--muted)'};font-size:.7rem;padding:.2rem .6rem;border-radius:999px;font-weight:600;border:none;cursor:pointer;white-space:nowrap;">${v}</button>`;
+  row.innerHTML = chip('Alla','all') + vals.map(v=>chip(v,v)).join('');
+}
+
+function setFilter(f) { activeFilter = f; renderLibrary(); }
+
+document.getElementById('search-input').addEventListener('input', () => {
+  const q = document.getElementById('search-input').value.toLowerCase();
+  const hits = q.length < 2 ? [] : quotes.filter(c =>
+    [c.text,c.author,c.book,c.genre,c.chapter,c.medium].some(v=>v&&v.toLowerCase().includes(q)));
+  document.getElementById('search-results').innerHTML = hits.map(quoteCardHTML).join('') ||
+    (q.length>=2?'<p style="color:var(--muted);font-size:.875rem;text-align:center;">Inga träffar.</p>':'');
+});
+
+// ══ MEDIUM ══════════════════════════════════════════
+function fillMediums() {
+  ['q-medium','edit-medium'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const v = sel.value;
+    sel.innerHTML = mediums.map(m=>`<option value="${m}">${m}</option>`).join('');
+    if (mediums.includes(v)) sel.value = v;
+  });
+}
+function addMedium() {
+  const n = prompt('Nytt medium:');
+  if (n && !mediums.includes(n)) { mediums.push(n); fillMediums(); document.getElementById('q-medium').value=n; save(); }
+}
+
+// ══ OVERLAY ═════════════════════════════════════════
+function showStep(id) {
+  ['step-pick','step-prep','step-ocr','step-raw','step-form'].forEach(s => {
+    document.getElementById(s).style.display = s===id ? 'flex' : 'none';
+  });
+}
+
+function openOverlay() {
+  fillMediums();
+  showStep('step-pick');
+  document.getElementById('ocr-overlay').style.display = 'flex';
+  // Clear form
+  ['q-text','q-author','q-book','q-genre','q-chapter'].forEach(id => document.getElementById(id).value='');
+}
+
+function closeOverlay() {
+  document.getElementById('ocr-overlay').style.display = 'none';
+  prepImage = null; prepRot = 0; cropRect = null;
+}
+
+function goToForm() { showStep('step-form'); }
+
+// ══ IMAGE / OCR ═════════════════════════════════════
+let prepImage = null, prepRot = 0, cropRect = null, cropDrag = false, cropStart = null;
+
+function triggerCamera() {
+  const el = document.getElementById('img-input');
+  el.setAttribute('capture','environment');
+  el.value = ''; el.click();
+}
+function triggerFile() {
+  const el = document.getElementById('img-input');
+  el.removeAttribute('capture');
+  el.value = ''; el.click();
+}
+
+document.getElementById('img-input').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  prepRot = 0; cropRect = null;
+  const img = new Image();
+  img.onload = () => {
+    prepImage = img;
+    showStep('step-prep');
+    // Wait two frames so the canvas-wrap has layout dimensions
+    requestAnimationFrame(() => requestAnimationFrame(() => drawPrep()));
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+function drawPrep() {
+  if (!prepImage) return;
+  const canvas = document.getElementById('prep-canvas');
+  const wrap   = document.getElementById('prep-canvas-wrap');
+  const wW = wrap.getBoundingClientRect().width || wrap.offsetWidth || 320;
+  const rad = prepRot * Math.PI / 180;
+  const sw = prepImage.naturalWidth, sh = prepImage.naturalHeight;
+  const cosA = Math.abs(Math.cos(rad)), sinA = Math.abs(Math.sin(rad));
+  const rW = sw*cosA + sh*sinA, rH = sw*sinA + sh*cosA;
+  const scale = wW / rW;
+  canvas.width  = Math.round(rW*scale);
+  canvas.height = Math.round(rH*scale);
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.save(); ctx.translate(canvas.width/2, canvas.height/2); ctx.rotate(rad);
+  ctx.drawImage(prepImage, -sw*scale/2, -sh*scale/2, sw*scale, sh*scale);
+  ctx.restore();
+  if (cropRect) {
+    ctx.save(); ctx.strokeStyle='rgba(255,255,255,.9)'; ctx.lineWidth=2; ctx.setLineDash([6,3]);
+    ctx.strokeRect(cropRect.x,cropRect.y,cropRect.w,cropRect.h); ctx.restore();
+    syncCropBox();
+  }
+}
+
+function syncCropBox() {
+  const canvas = document.getElementById('prep-canvas');
+  const box = document.getElementById('crop-box');
+  if (!cropRect) { box.style.display='none'; return; }
+  const sx = canvas.offsetWidth/canvas.width, sy = canvas.offsetHeight/canvas.height;
+  box.style.display='block';
+  box.style.left   = (cropRect.x*sx)+'px';
+  box.style.top    = (cropRect.y*sy)+'px';
+  box.style.width  = (cropRect.w*sx)+'px';
+  box.style.height = (cropRect.h*sy)+'px';
+}
+
+function rotateImg(deg) { prepRot=(prepRot+deg+360)%360; cropRect=null; document.getElementById('crop-box').style.display='none'; drawPrep(); }
+function clearCrop() { cropRect=null; document.getElementById('crop-box').style.display='none'; document.getElementById('crop-hint').textContent='Dra på bilden för att markera texten'; drawPrep(); }
+
+function coords(e, canvas) {
+  const r = canvas.getBoundingClientRect();
+  const cx = e.touches ? e.touches[0].clientX : e.clientX;
+  const cy = e.touches ? e.touches[0].clientY : e.clientY;
+  return { x:(cx-r.left)*(canvas.width/r.width), y:(cy-r.top)*(canvas.height/r.height) };
+}
+
+const pc = document.getElementById('prep-canvas');
+pc.addEventListener('mousedown',  e=>{ if(!prepImage)return; e.preventDefault(); cropDrag=true; cropStart=coords(e,pc); });
+pc.addEventListener('mousemove',  e=>{ if(!cropDrag)return; e.preventDefault(); const c=coords(e,pc); cropRect={x:Math.min(cropStart.x,c.x),y:Math.min(cropStart.y,c.y),w:Math.abs(c.x-cropStart.x),h:Math.abs(c.y-cropStart.y)}; drawPrep(); });
+pc.addEventListener('mouseup',    e=>{ cropDrag=false; finishCrop(); });
+pc.addEventListener('mouseleave', e=>{ if(cropDrag){cropDrag=false;finishCrop();} });
+pc.addEventListener('touchstart', e=>{ if(!prepImage)return; e.preventDefault(); cropDrag=true; cropStart=coords(e,pc); }, {passive:false});
+pc.addEventListener('touchmove',  e=>{ if(!cropDrag)return; e.preventDefault(); const c=coords(e,pc); cropRect={x:Math.min(cropStart.x,c.x),y:Math.min(cropStart.y,c.y),w:Math.abs(c.x-cropStart.x),h:Math.abs(c.y-cropStart.y)}; drawPrep(); }, {passive:false});
+pc.addEventListener('touchend',   e=>{ cropDrag=false; finishCrop(); }, {passive:false});
+
+function finishCrop() {
+  if (cropRect && (cropRect.w<10||cropRect.h<10)) { cropRect=null; document.getElementById('crop-box').style.display='none'; }
+  else if (cropRect) document.getElementById('crop-hint').textContent='Markering klar — tryck "Läs text" eller dra igen';
+}
+
+async function runOcr() {
+  showStep('step-ocr');
+  document.getElementById('ocr-bar').style.width='0%';
+  document.getElementById('ocr-status').textContent='Förbereder bild...';
+  const rad=prepRot*Math.PI/180, sw=prepImage.naturalWidth, sh=prepImage.naturalHeight;
+  const cosA=Math.abs(Math.cos(rad)), sinA=Math.abs(Math.sin(rad));
+  const off=document.createElement('canvas');
+  off.width=Math.round(sw*cosA+sh*sinA); off.height=Math.round(sw*sinA+sh*cosA);
+  const ctx=off.getContext('2d');
+  ctx.translate(off.width/2,off.height/2); ctx.rotate(rad); ctx.drawImage(prepImage,-sw/2,-sh/2);
+  let src = off;
+  if (cropRect && cropRect.w>10 && cropRect.h>10) {
+    const disp=document.getElementById('prep-canvas');
+    const sx=off.width/disp.width, sy=off.height/disp.height;
+    const cx=Math.round(cropRect.x*sx), cy=Math.round(cropRect.y*sy),
+          cw=Math.round(cropRect.w*sx), ch=Math.round(cropRect.h*sy);
+    const cr=document.createElement('canvas'); cr.width=cw; cr.height=ch;
+    cr.getContext('2d').drawImage(off,cx,cy,cw,ch,0,0,cw,ch);
+    src=cr;
+  }
+  try {
+    const blob=await new Promise(r=>src.toBlob(r,'image/png'));
+    const res=await Tesseract.recognize(blob,'swe+eng',{logger:m=>{
+      if(m.status==='recognizing text'){
+        const p=Math.round(m.progress*100);
+        document.getElementById('ocr-bar').style.width=p+'%';
+        document.getElementById('ocr-status').textContent=`Läser text... ${p}%`;
+      }
+    }});
+    document.getElementById('ocr-raw').textContent=res.data.text.trim();
+    showStep('step-raw');
+  } catch(e) { toast('OCR misslyckades'); goToForm(); }
+}
+
+function useSelection() {
+  const sel=window.getSelection().toString().trim();
+  const full=document.getElementById('ocr-raw').textContent.trim();
+  document.getElementById('q-text').value=sel||full;
+  showStep('step-form');
+}
+
+// ══ CRUD ════════════════════════════════════════════
+function saveQuote() {
+  const text=document.getElementById('q-text').value.trim();
+  if (!text) { toast('Citattext saknas.'); return; }
+  quotes.unshift({
+    id:uid(), text,
+    author:  document.getElementById('q-author').value.trim(),
+    book:    document.getElementById('q-book').value.trim(),
+    genre:   document.getElementById('q-genre').value.trim(),
+    chapter: document.getElementById('q-chapter').value.trim(),
+    medium:  document.getElementById('q-medium').value,
+    date:    new Date().toLocaleDateString('sv-SE'),
+  });
+  save(); renderLibrary(); closeOverlay(); toast('Citat sparat ✓');
+}
+
+function deleteQuote(id) {
+  if (!confirm('Ta bort detta citat?')) return;
+  quotes=quotes.filter(q=>q.id!==id); save(); renderLibrary();
+}
+
+function copyQuote(id) {
+  const q=quotes.find(x=>x.id===id); if(!q) return;
+  navigator.clipboard.writeText(`"${q.text}"${q.author?'\n— '+q.author:''}${q.book?', '+q.book:''}`).then(()=>toast('Kopierat ✓'));
+}
+
+function openEdit(id) {
+  editingId=id; const q=quotes.find(x=>x.id===id);
+  document.getElementById('edit-text').value   =q.text;
+  document.getElementById('edit-author').value =q.author||'';
+  document.getElementById('edit-book').value   =q.book||'';
+  document.getElementById('edit-genre').value  =q.genre||'';
+  document.getElementById('edit-chapter').value=q.chapter||'';
+  fillMediums(); document.getElementById('edit-medium').value=q.medium||mediums[0];
+  document.getElementById('edit-modal').classList.add('open');
+}
+function closeEdit() { document.getElementById('edit-modal').classList.remove('open'); editingId=null; }
+function saveEdit() {
+  const q=quotes.find(x=>x.id===editingId); if(!q) return;
+  q.text   =document.getElementById('edit-text').value.trim();
+  q.author =document.getElementById('edit-author').value.trim();
+  q.book   =document.getElementById('edit-book').value.trim();
+  q.genre  =document.getElementById('edit-genre').value.trim();
+  q.chapter=document.getElementById('edit-chapter').value.trim();
+  q.medium =document.getElementById('edit-medium').value;
+  save(); renderLibrary(); closeEdit(); toast('Uppdaterat ✓');
+}
+
+// ══ EXPORT / IMPORT ═════════════════════════════════
+function doExport() {
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(quotes,null,2)],{type:'application/json'}));
+  a.download=`citeria-${new Date().toISOString().slice(0,10)}.json`; a.click();
+  toast('Export klar ✓');
+}
+
+function importItems(items) {
+  const ex=new Set(quotes.map(q=>q.text.trim().toLowerCase()));
+  let added=0, skipped=0;
+  items.forEach(q=>{
+    if(!q.text) return;
+    const k=q.text.trim().toLowerCase();
+    if(ex.has(k)){skipped++;return;}
+    quotes.unshift({id:uid(),date:new Date().toLocaleDateString('sv-SE'),...q,id:uid()});
+    ex.add(k); added++;
+  });
+  save(); renderLibrary(); toast(`✅ ${added} importerade, ⏭ ${skipped} dubbletter`);
+}
+
+document.getElementById('import-json').addEventListener('change', e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=ev=>{ try{ const d=JSON.parse(ev.target.result); if(!Array.isArray(d))throw 0; importItems(d); }catch{ toast('Felaktigt JSON-format'); } };
+  r.readAsText(f); e.target.value='';
+});
+
+document.getElementById('import-csv').addEventListener('change', e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=ev=>{
+    const lines=ev.target.result.trim().split('\n');
+    const headers=lines[0].split(',').map(h=>h.trim().toLowerCase().replace(/"/g,''));
+    const items=lines.slice(1).map(line=>{
+      const cols=[]; let cur='',inQ=false;
+      for(const ch of line){ if(ch==='"'){inQ=!inQ;}else if(ch===','&&!inQ){cols.push(cur.trim());cur='';}else cur+=ch; }
+      cols.push(cur.trim());
+      const obj={}; headers.forEach((h,i)=>{obj[h]=(cols[i]||'').replace(/^"|"$/g,'');});
+      return obj;
+    }).filter(o=>o.text);
+    if(!items.length){toast('Inga giltiga rader');return;} importItems(items);
+  };
+  r.readAsText(f); e.target.value='';
+});
+
+// ══ TOAST ═══════════════════════════════════════════
+let toastT;
+function toast(msg) {
+  const el=document.getElementById('toast'); el.textContent=msg; el.classList.add('show');
+  clearTimeout(toastT); toastT=setTimeout(()=>el.classList.remove('show'),2500);
+}
+
+// ══ INIT ════════════════════════════════════════════
+fillMediums(); renderLibrary();
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js')
+      .then(r => console.log('SW registrerad:', r.scope))
+      .catch(e => console.warn('SW misslyckades:', e));
+  });
+}
+</script>
+</body>
+</html>
